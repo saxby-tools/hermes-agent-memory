@@ -17,6 +17,11 @@ logger = logging.getLogger(__name__)
 TABLE_NAME = "memories"
 SCHEMA_VERSION = 1
 
+# How stale a read may be. LanceDB's default never rechecks, so a
+# session that stays open misses every fact another session stores.
+# Zero checks for a newer table version on each read.
+READ_CONSISTENCY_INTERVAL = timedelta(0)
+
 
 class EmbeddingDimMismatch(RuntimeError):
     """Raised when the configured embedder's dim doesn't match the stored table.
@@ -138,7 +143,10 @@ class LanceDBStore:
         import lancedb
 
         self.db_path.mkdir(parents=True, exist_ok=True)
-        self._db = lancedb.connect(str(self.db_path))
+        self._db = lancedb.connect(
+            str(self.db_path),
+            read_consistency_interval=READ_CONSISTENCY_INTERVAL,
+        )
         existed = True
         try:
             self._table = self._db.open_table(TABLE_NAME)

@@ -19,6 +19,9 @@ dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "ruff>=0.6",
+    # Hermes v1's hermes_state imports it; the benchmark test loads that
+    # module from a bare checkout, without Hermes's own dependencies.
+    "ruamel.yaml>=0.18.16",
 ]
 
 [tool.uv]

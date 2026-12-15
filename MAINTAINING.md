@@ -117,31 +117,72 @@ installs this plugin gets `main`, so it stays releasable.
    ```
 
    ```bash
+   hermes gateway restart </dev/null
+   ```
+
+   ```bash
    hermes memory status
    ```
 
    The plugin must read "installed" and "available". If it does not,
-   go back to the last good commit and file a `needs human` issue:
+   go back to the last good commit, restart again and file a
+   `needs human` issue:
 
    ```bash
    git -C ~/Aster/plugins/lancedb checkout <last good commit>
    ```
 
-   The pull leaves `plugins/lancedb` modified in the `~/Aster` repo.
-   Report that. Do not commit there.
+4. Record it in the `~/Aster` repo, which pins the plugin's commit.
+   Commit that one path and nothing else:
+
+   ```bash
+   git -C ~/Aster commit -m "chore(lancedb): <why>" -- plugins/lancedb
+   ```
+
+   ```bash
+   git -C ~/Aster log --oneline origin/main..main
+   ```
+
+   Push if every commit listed is yours. If any is Niko's, leave the
+   push and report it.
+
+##  Restarting the gateway
+
+**The gateway loads a plugin once and keeps it in memory.** New files
+on disk do nothing until it restarts. A chat before then tests the old
+code and still looks like a pass.
+
+```bash
+hermes gateway restart </dev/null
+```
+
+Keep the `</dev/null`, and never pass `--yes`. Run this way, the
+command refuses if anyone is using Hermes. If it refuses, wait and try
+again later in the pass. If it still refuses, stop there: hold the
+push, and say in the report that the new code is not running.
 
 ##  Smoke test
 
 Run it as Buster, never as Aster, from a bash script. It takes about
 four minutes and loads the local model. It installs the committed
-`main` in Buster, has a three-message chat, checks that a new session
-can recall a fact from it, then stores a fact and cleans up.
+`main` in Buster, restarts the gateway, has a three-message chat,
+checks that a new session can recall a fact from it, then stores a
+fact and cleans up.
 
 ```bash
 #!/bin/bash
 REPO=~/Workspaces/hermes-agent-memory
 BUSTER=~/Aster/profiles/buster
 git -C $REPO archive main | tar -x -C $BUSTER/plugins/lancedb
+
+# The gateway runs the old code until it restarts.
+hermes gateway restart </dev/null || exit 1
+sleep 5
+for _ in $(seq 60); do
+    curl -s -o /dev/null http://127.0.0.1:8642/v1/models && break
+    sleep 2
+done
+
 cd "$(mktemp -d)"
 TAG=QA$(date +%m%d%H%M); START=$(date '+%Y-%m-%d %H:%M:%S')
 ask() { hermes -p buster chat -Q "$@" </dev/null 2>&1; }
@@ -241,9 +282,10 @@ memory providers, plugins, or a service this Mac uses.
 
 ##  You may, without asking
 
-- Push tested commits to this fork's `main`, and update production's
-  copy of the plugin.
+- Push tested commits to this fork's `main`, update production's copy
+  of the plugin, and commit and push its pointer in the `~/Aster` repo.
 - Update Hermes within the limits above.
+- Restart the gateway when nothing is using it, never with `--yes`.
 - Chat as Buster, replace its plugin copy, and delete the memories
   your own smoke test made.
 - Open, label, comment on and close issues in this repo.
@@ -258,8 +300,9 @@ memory providers, plugins, or a service this Mac uses.
   lancedb/hermes-agent-memory or NousResearch/hermes-agent. Draft it
   in a `needs human` issue.
 - Chat as any profile but Buster, or read or change its memories.
-- Edit a config file, `.env` or anything else under `~/Aster`, apart
-  from the plugin copies named above. Never print a key.
+- Edit or commit a config file, `.env` or anything else under
+  `~/Aster`, apart from the plugin copies and the pointer named above.
+  Never print a key.
 - Put private details in this repo or its issues. Both are public: no
   memories, chat logs, hostnames or keys.
 - Add a dependency. Hermes installs the plugin's dependencies beside

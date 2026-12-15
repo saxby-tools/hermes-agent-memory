@@ -93,6 +93,53 @@ def test_remember_recall_read_and_forget(tmp_path):
     provider.shutdown()
 
 
+def test_open_session_sees_writes_from_another_session(tmp_path):
+    """Two sessions open at once share one table. Each must see what the
+    other stores, deduplicate against it, and stop seeing what it deletes.
+    """
+    plugin = _load_plugin()
+
+    def open_session(session_id):
+        provider = plugin.LanceDBMemoryProvider()
+        provider._embedder = FakeEmbedder()
+        provider.initialize(
+            session_id,
+            hermes_home=str(tmp_path),
+            platform="cli",
+            agent_context="primary",
+            agent_identity="test",
+            agent_workspace="workspace-shared",
+        )
+        return provider
+
+    def call(provider, tool, **args):
+        return json.loads(provider.handle_tool_call(tool, args))
+
+    writer = open_session("session-writer")
+    reader = open_session("session-reader")
+
+    content = "The staging server is named teacup."
+
+    # Read once first, so the reader holds a table it has already used.
+    assert call(reader, "lancedb_recall", query=content)["total"] == 0
+
+    stored = call(writer, "lancedb_remember", content=content)
+    assert stored["status"] == "stored"
+
+    recalled = call(reader, "lancedb_recall", query=content)
+    assert [row["id"] for row in recalled["results"]] == [stored["id"]]
+
+    repeated = call(reader, "lancedb_remember", content=content)
+    assert repeated["status"] == "exists"
+    assert repeated["id"] == stored["id"]
+
+    call(writer, "lancedb_forget", action="delete", id=stored["id"])
+    assert call(reader, "lancedb_recall", query=content)["total"] == 0
+
+    reader.shutdown()
+    writer.shutdown()
+
+
 def test_auto_compaction_runs_after_threshold(tmp_path):
     plugin = _load_plugin()
     store_mod = importlib.import_module(f"{plugin.__name__}.src.store")

@@ -18,11 +18,13 @@ this fork's `main`. They do not wait for upstream.
 | Our upstream PR | [15](https://github.com/lancedb/hermes-agent-memory/pull/15), from the branch `feature/extraction-fix` |
 | Hermes, the program | `~/.hermes/hermes-agent`, moved only by `hermes update` |
 | Hermes, for tests | `~/Workspaces/hermes-agent`, a separate clone the test suite imports |
-| Production | The default profile, Aster. Its plugin is a git submodule at `~/Aster/plugins/lancedb` |
-| Testing | The profile `buster`. Its plugin is a plain copy at `~/Aster/profiles/buster/plugins/lancedb` |
+| Hermes, the data | `$HERMES_HOME`, set in `~/.zshenv`. Commands here name the variable, never the folder, so a rename breaks nothing |
+| Production | The default profile, Aster. Its plugin is a git submodule at `$HERMES_HOME/plugins/lancedb` |
+| Testing | The profile `buster`. Its plugin is a plain copy at `$HERMES_HOME/profiles/buster/plugins/lancedb` |
+| The brain | This Mac. `hermes lancedb serve` runs as the launchd agent `ai.hermes.lancedb-brain`; see "One brain, two bodies" |
 
-Read `~/Aster/README.md` before touching Hermes. It explains why the
-program and the data are in separate folders.
+Read `$HERMES_HOME/README.md` before touching Hermes. It explains why
+the program and the data are in separate folders.
 
 ##  Labels
 
@@ -58,7 +60,7 @@ gets listed in the report and left alone.
    ```
 
    Then read the last week of `lancedb` warnings and errors in
-   `~/Aster/logs/agent.log`. A quiet log is not proof. Extraction once
+   `$HERMES_HOME/logs/agent.log`. A quiet log is not proof. Extraction once
    failed on every session while logging nothing, so the smoke test
    below checks for stored facts.
 
@@ -109,11 +111,13 @@ installs this plugin gets `main`, so it stays releasable.
    report it.
 
 3. Update production. Hermes's own plugin updater refuses a submodule
-   ("no owned Git checkout"), so its daily check finds the update and
-   never installs it. Pull it by hand:
+   ("no owned Git checkout"), so Hermes keeps no install record for
+   this plugin: no record, no daily check, no Update button that
+   cannot work. Never run `hermes plugins adopt lancedb`. It writes
+   the record back and the false Update notice returns. Pull by hand:
 
    ```bash
-   git -C ~/Aster/plugins/lancedb pull --ff-only
+   git -C "$HERMES_HOME/plugins/lancedb" pull --ff-only
    ```
 
    ```bash
@@ -129,18 +133,18 @@ installs this plugin gets `main`, so it stays releasable.
    `needs human` issue:
 
    ```bash
-   git -C ~/Aster/plugins/lancedb checkout <last good commit>
+   git -C "$HERMES_HOME/plugins/lancedb" checkout <last good commit>
    ```
 
-4. Record it in the `~/Aster` repo, which pins the plugin's commit.
-   Commit that one path and nothing else:
+4. Record it in the `$HERMES_HOME` repo, which pins the plugin's
+   commit. Commit that one path and nothing else:
 
    ```bash
-   git -C ~/Aster commit -m "chore(lancedb): <why>" -- plugins/lancedb
+   git -C "$HERMES_HOME" commit -m "chore(lancedb): <why>" -- plugins/lancedb
    ```
 
    ```bash
-   git -C ~/Aster log --oneline origin/main..main
+   git -C "$HERMES_HOME" log --oneline origin/main..main
    ```
 
    Push if every commit listed is yours. If any is Niko's, leave the
@@ -172,8 +176,10 @@ fact and cleans up.
 ```bash
 #!/bin/bash
 REPO=~/Workspaces/hermes-agent-memory
-BUSTER=~/Aster/profiles/buster
-git -C $REPO archive main | tar -x -C $BUSTER/plugins/lancedb
+BUSTER=$HERMES_HOME/profiles/buster
+# Without this, macOS tar writes a ._ file beside every file.
+export COPYFILE_DISABLE=1
+git -C $REPO archive main | tar -x -C "$BUSTER/plugins/lancedb"
 
 # The gateway runs the old code until it restarts.
 hermes gateway restart </dev/null || exit 1
@@ -204,7 +210,7 @@ ask -q "Find every fact that mentions $TAG with lancedb_forget \
 preview, then delete each of those by its exact id. Delete nothing \
 else. I confirm. List what you deleted."
 
-awk -v s="$START" '$0 >= s' $BUSTER/logs/agent.log \
+awk -v s="$START" '$0 >= s' "$BUSTER/logs/agent.log" \
     | grep -i lancedb | grep -E 'WARNING|ERROR'
 ```
 
@@ -217,6 +223,55 @@ Three traps. Extraction needs three messages from the user, so a
 shorter chat stores no facts. `--resume latest` can pick one of Niko's
 sessions, so always pass the id. And a manual `/compress` never calls
 the plugin, so it cannot test extraction before compression.
+
+##  One brain, two bodies
+
+The agent runs on more than one machine. Each machine is a body. One
+of them, this Mac, is the brain: it holds every profile's table,
+notes and skills.
+
+**The brain** runs `hermes lancedb serve` (`src/server.py`) as the
+launchd agent `ai.hermes.lancedb-brain`. The plist is kept in the
+`$HERMES_HOME` repo under `harness/native/`. It listens on the
+loopback address, Tailscale Serve publishes the port, and every call
+needs the bearer token in `LANCEDB_BRAIN_TOKEN`. Profiles named in
+`plugins.lancedb.serve.exclude` are not served. The service loads the
+plugin once, like the gateway. After new code lands in the profile it
+runs as, restart it:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/ai.hermes.lancedb-brain
+```
+
+**A second body** installs only the `remote/` folder as its `lancedb`
+plugin. That folder imports nothing but Python and Hermes, because
+the body's Hermes may be a system package that cannot take a new
+dependency. It forwards the four tools and the hooks to the brain
+(`remote/provider.py`) and copies each profile's notes, skills and
+shared config from it (`remote/mirror.py`, run by the systemd timer
+in `remote/systemd/`). Settings that differ per machine are
+translated by the rules in the body's own config. Secrets and chat
+history never cross.
+
+Check the pair after any change to `src/server.py`, `src/identity.py`
+or `remote/`:
+
+1. On the second body, copy the new `remote/` over the profile's
+   `plugins/lancedb`, then stop the gateway. Where the desktop app
+   owns the gateway it starts a new one by itself; `hermes gateway
+   restart` would run the new gateway in your terminal instead.
+2. As Buster on the Mac, store a fact with `lancedb_remember`. As
+   Buster on the second body, recall it. The ids must match.
+3. On the second body, run `hermes -p buster lancedb mirror` twice.
+   The second run must print "no change" for every profile.
+4. Delete the fact.
+
+If the brain is off or asleep, memory tools on the other body fail
+with a message that says so and the chat carries on. That is correct.
+
+Each machine can keep one line about itself in `BODY.md`, in a
+profile's home or in the root home. Nothing copies it. It goes into
+the prompt so the agent knows which machine it is on.
 
 ##  Updating Hermes
 
@@ -253,7 +308,7 @@ memory providers, plugins, or a service this Mac uses.
    memory store, `.env` and the plugins:
 
    ```bash
-   /bin/bash -c 'set -e; cd ~/Aster
+   /bin/bash -c 'set -e; cd "$HERMES_HOME"
    B=~/Backups/aster-pre-<new>; mkdir -m 700 "$B"
    cp -cRp .env config.yaml SOUL.md memories lancedb plugins \
        profiles "$B/"; du -sh "$B"'
@@ -283,7 +338,8 @@ memory providers, plugins, or a service this Mac uses.
 ##  You may, without asking
 
 - Push tested commits to this fork's `main`, update production's copy
-  of the plugin, and commit and push its pointer in the `~/Aster` repo.
+  of the plugin, and commit and push its pointer in the
+  `$HERMES_HOME` repo.
 - Update Hermes within the limits above.
 - Restart the gateway when nothing is using it, never with `--yes`.
 - Chat as Buster, replace its plugin copy, and delete the memories
@@ -301,7 +357,8 @@ memory providers, plugins, or a service this Mac uses.
   in a `needs human` issue.
 - Chat as any profile but Buster, or read or change its memories.
 - Edit or commit a config file, `.env` or anything else under
-  `~/Aster`, apart from the plugin copies and the pointer named above.
+  `$HERMES_HOME`, apart from the plugin copies and the pointer named
+  above.
   Never print a key.
 - Put private details in this repo or its issues. Both are public: no
   memories, chat logs, hostnames or keys.

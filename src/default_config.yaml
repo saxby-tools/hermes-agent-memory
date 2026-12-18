@@ -60,3 +60,14 @@ plugins:
       enabled: true             # background optimize() of the Lance table
       optimize_every_commits: 50
       cleanup_older_than_days: 7
+
+    # One brain, several bodies. The machine that holds the table runs
+    # `hermes lancedb serve`. Every other machine installs the small
+    # plugin in `remote/` and points it here. Both sides read the
+    # bearer token from the variable named in `token_env`, never from
+    # this file.
+    serve:
+      host: 127.0.0.1           # loopback only; publish it with Tailscale Serve
+      port: 11436
+      token_env: LANCEDB_BRAIN_TOKEN
+      exclude: []               # profiles this machine keeps to itself

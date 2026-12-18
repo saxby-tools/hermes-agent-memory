@@ -1,0 +1,20 @@
+# Copies every profile's notes, skills and shared config from the
+# brain to this body. The instance name is the profile that holds
+# the brain's URL and the mirror rules:
+#
+#   systemctl --user enable --now hermes-lancedb-mirror@default.timer
+#
+# Install: copy this file and the timer beside it to
+# ~/.config/systemd/user/, then run "systemctl --user daemon-reload".
+# ExecStart needs a full path; change it if hermes lives elsewhere.
+
+[Unit]
+Description=Mirror Hermes profiles from the brain (as %i)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/hermes -p %i lancedb mirror
+
+# 75 means the brain could not be reached. The next run tries again,
+# so a brain that is asleep is not a failed unit.
+SuccessExitStatus=75

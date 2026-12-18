@@ -40,8 +40,17 @@ def remote_settings() -> Dict[str, Any]:
     if isinstance(found, dict):
         settings.update(found)
 
+    mirror = settings.get("mirror")
+    if not isinstance(mirror, dict):
+        mirror = {}
+
+    rules = mirror.get("rules")
+    if not isinstance(rules, list):
+        rules = []
+
     return {
         "url": str(settings.get("url") or "").strip(),
         "token_env": str(settings.get("token_env") or DEFAULT_TOKEN_ENV),
         "timeout": float(settings.get("timeout") or DEFAULT_TIMEOUT),
+        "rules": rules,
     }

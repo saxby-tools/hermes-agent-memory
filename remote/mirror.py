@@ -57,6 +57,11 @@ SKILLS_DIR = "skills"
 SKIP_DIRS = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__"})
 SKIP_FILES = frozenset({".env", ".DS_Store"})
 
+# A skill folder that holds a file with this name stays on its own
+# machine: the brain does not offer it and a body does not touch its
+# own copy. For skills that carry a toolchain or a model.
+NO_MIRROR_FILE = ".nomirror"
+
 # A skill file larger than this is left alone on both machines.
 MAX_FILE_BYTES = 1024 * 1024
 
@@ -169,11 +174,27 @@ def _read_state(home: Path) -> Dict[str, Any]:
     return state
 
 
-def _local_skills(root: Path) -> Dict[str, Path]:
+def _is_unmanaged(relative: str, unmanaged: List[str]) -> bool:
+    """Say whether *relative* is one of the folders left alone, or in one."""
+    for prefix in unmanaged:
+        if relative == prefix:
+            return True
+        if relative.startswith(prefix + "/"):
+            return True
+
+    return False
+
+
+def _local_skills(root: Path, unmanaged: List[str]) -> Dict[str, Path]:
     """Map each skill file the mirror manages to its path."""
     found: Dict[str, Path] = {}
 
     for folder, folders, names in os.walk(root):
+        here = Path(folder).relative_to(root).as_posix()
+        if NO_MIRROR_FILE in names or _is_unmanaged(here, unmanaged):
+            folders[:] = []
+            continue
+
         folders[:] = [name for name in folders if name not in SKIP_DIRS]
 
         for name in names:
@@ -269,7 +290,8 @@ def apply_skills(
     root = home / SKILLS_DIR
     wanted = manifest.get("files") or {}
     executable = set(manifest.get("executable") or [])
-    local = _local_skills(root)
+    unmanaged = [str(name) for name in manifest.get("unmanaged") or []]
+    local = _local_skills(root, unmanaged)
 
     stale = [
         relative
@@ -280,6 +302,8 @@ def apply_skills(
     written = 0
     for relative, data in _fetch(client, profile, stale):
         if relative not in wanted:
+            continue
+        if _is_unmanaged(relative, unmanaged):
             continue
 
         target = _target(root, relative)
@@ -306,7 +330,7 @@ def apply_skills(
 
     # Remember the manifest only once every file it lists is here,
     # so a fetch cut short is tried again on the next run.
-    if set(wanted) <= set(_local_skills(root)):
+    if set(wanted) <= set(_local_skills(root, unmanaged)):
         state["skills"] = version
         text = json.dumps(state, indent=1) + "\n"
         _write_bytes(home / STATE_FILE, text.encode("utf-8"))

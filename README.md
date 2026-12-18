@@ -258,7 +258,7 @@ The agent gets the same four tools. If the brain cannot be reached, a tool call 
 hermes lancedb mirror
 ```
 
-The mirror creates any profile the body lacks, as a copy of the profile that runs it. Run it on a timer; [`remote/systemd/`](remote/systemd/) has a service and a timer for a Linux body. A new chat also refreshes its own notes first, so a note changed on the brain shows in the next chat. Secrets never cross: the brain drops every config key that holds one, and never reads `.env` or chat history. Skill files over 1 MB and tool-built folders (`.venv`, `node_modules`, `.git`) are skipped. Plugin code is not copied either: a plugin enabled on the brain must be installed on the body.
+The mirror creates any profile the body lacks, as a copy of the profile that runs it. Run it on a timer; [`remote/systemd/`](remote/systemd/) has a service and a timer for a Linux body. A new chat also refreshes its own notes first, so a note changed on the brain shows in the next chat. Secrets never cross: the brain drops every config key that holds one, and never reads `.env` or chat history. Skill files over 1 MB and tool-built folders (`.venv`, `node_modules`, `.git`) are skipped. A skill that carries its own toolchain or models can opt out whole: put an empty `.nomirror` file in its folder, and each machine keeps its own copy. Plugin code is not copied either: a plugin enabled on the brain must be installed on the body.
 
 Settings that differ per machine are translated by rules in the body's config. A rule applies when every `when` key holds that value in the mirrored config:
 

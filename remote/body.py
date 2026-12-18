@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Dict
 
 from .profiles import root_home
 
@@ -23,6 +24,15 @@ BODY_HEADING = "# This body"
 
 # A note is one line. A file that grew past this is cut, not dropped.
 MAX_NOTE_CHARS = 600
+
+LATE_HEADING = "# Notes changed on the brain just now"
+
+LATE_LEAD = (
+    "This chat loaded its memory notes a moment before the change. "
+    "Where the two differ, the text below is the right one."
+)
+
+LATE_EMPTY = "(now empty)"
 
 PROMPT_BLOCK = (
     "# LanceDB Memory\n"
@@ -78,3 +88,19 @@ def with_body_note(block: str, hermes_home: str | Path) -> str:
         return block
 
     return f"{block}\n\n{BODY_HEADING}\n{note}"
+
+
+def with_late_notes(block: str, notes: Dict[str, str]) -> str:
+    """Return *block* with notes that changed as this chat started.
+
+    Hermes reads the memory files before the provider can refresh
+    them, so its own copy in this chat's prompt is one change old.
+    """
+    if not notes:
+        return block
+
+    parts = [block, f"{LATE_HEADING}\n{LATE_LEAD}"]
+    for relative, text in notes.items():
+        parts.append(f"## {relative}\n{text.strip() or LATE_EMPTY}")
+
+    return "\n\n".join(parts)

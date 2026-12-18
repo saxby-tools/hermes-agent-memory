@@ -24,6 +24,7 @@ from agent.memory_provider import MemoryProvider
 
 from .body import PROMPT_BLOCK, with_body_note
 from .client import BrainClient, BrainRefused, BrainUnreachable
+from .mirror import pull_notes
 from .profiles import DEFAULT_PROFILE, read_secret
 from .schemas import TOOL_SCHEMAS, tool_error
 from .settings import remote_settings
@@ -37,6 +38,10 @@ PRE_COMPRESS_TIMEOUT = 330.0
 
 # Seconds prefetch waits for a recall that is still on its way.
 PREFETCH_JOIN_TIMEOUT = 2.0
+
+# Seconds a new chat waits for its notes. Short, because the chat
+# starts with the notes it already has when the brain is slow.
+NOTES_TIMEOUT = 3.0
 
 # Rows a turn adds: one from the user, one from the assistant.
 ROWS_PER_TURN = 2
@@ -125,6 +130,34 @@ class RemoteMemoryProvider(MemoryProvider):
             session_id,
             self._client.url or "?",
         )
+        self._refresh_notes()
+
+    def _refresh_notes(self) -> None:
+        """Fetch this profile's notes before Hermes builds the prompt.
+
+        Hermes reads SOUL.md and the memory files after the provider
+        starts, so a note changed on the brain shows in this chat.
+        """
+        if self._agent_context != "primary":
+            return
+        if not self._hermes_home:
+            return
+        if not self.is_available():
+            return
+
+        try:
+            changed = pull_notes(
+                self._client,
+                self._profile(),
+                self._hermes_home,
+                timeout=NOTES_TIMEOUT,
+            )
+        except (BrainUnreachable, BrainRefused, OSError) as exc:
+            logger.warning("lancedb could not refresh the notes: %s", exc)
+            return
+
+        if changed:
+            logger.info("lancedb refreshed the notes: %s", ", ".join(changed))
 
     def _profile(self) -> str:
         return self._agent_identity or DEFAULT_PROFILE

@@ -1,0 +1,17 @@
+# Runs the mirror a minute after login and a minute after each run
+# ends. A note changed on the brain also reaches a new chat at once,
+# without waiting for this timer; the timer is what brings over new
+# profiles, skills and config.
+
+[Unit]
+Description=Mirror Hermes profiles from the brain every minute (as %i)
+
+[Timer]
+OnStartupSec=1min
+OnUnitInactiveSec=1min
+# systemd rounds timers to the minute unless told otherwise, which
+# would stretch "every minute" to every two.
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

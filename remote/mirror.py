@@ -45,6 +45,11 @@ logger = logging.getLogger(__name__)
 # (``src/identity.py``) reads the same list.
 NOTE_FILES = ("SOUL.md", "memories/MEMORY.md", "memories/USER.md")
 
+# The note files Hermes loads before the memory provider starts. A
+# change pulled as a chat starts is too late for that chat's own copy
+# of them, so the provider shows it the new text another way.
+EARLY_NOTE_FILES = ("memories/MEMORY.md", "memories/USER.md")
+
 SKILLS_DIR = "skills"
 
 # Never copied, and never deleted on a body: tool-built trees a skill
@@ -63,6 +68,9 @@ BATCH_FILES = 40
 STATE_FILE = ".lancedb-mirror.json"
 
 TEMP_SUFFIX = ".mirror-tmp"
+
+# The key under ``plugins.lancedb.remote`` that holds the rules.
+RULES_KEY = "mirror"
 
 HOME_PREFIX = "~/"
 
@@ -120,6 +128,25 @@ def pull_notes(
     """Fetch one profile's notes from the brain and write them."""
     reply = client.call(profile, "notes", {}, timeout=timeout)
     return apply_notes(Path(home), reply.get("notes") or {})
+
+
+def read_early_notes(home: str | Path, changed: List[str]) -> Dict[str, str]:
+    """Return the new text of each early note file in *changed*.
+
+    A file that was removed comes back as an empty string.
+    """
+    notes: Dict[str, str] = {}
+
+    for relative in EARLY_NOTE_FILES:
+        if relative not in changed:
+            continue
+
+        path = Path(home) / relative
+        notes[relative] = ""
+        if path.is_file():
+            notes[relative] = path.read_text(encoding="utf-8")
+
+    return notes
 
 
 # -- Skills ----------------------------------------------------------
@@ -348,12 +375,15 @@ def merged_config(
     local: Dict[str, Any],
     shared: Dict[str, Any],
     settings: Dict[str, Any],
+    *,
+    keeps_rules: bool,
 ) -> Tuple[Dict[str, Any], Dict[str, str]]:
     """Return the config a profile should have here, and its env.
 
     The brain's shared sections replace the local ones whole. A
     shared section the brain lacks is removed. Everything else stays
-    as this machine has it.
+    as this machine has it. Only the profile that runs the mirror
+    keeps the rules; a copy in another profile would go stale.
     """
     config = copy.deepcopy(local)
     sections = shared.get("sections") or {}
@@ -384,6 +414,9 @@ def merged_config(
             "url": settings["url"],
             "token_env": settings["token_env"],
         }
+
+    if not keeps_rules:
+        memory["remote"].pop(RULES_KEY, None)
 
     env = translate(config, settings.get("rules") or [])
     return config, env
@@ -435,7 +468,12 @@ def mirror_profile(
     skills = apply_skills(client, name, home, reply.get("skills") or {})
 
     local = host.read_config(home)
-    config, env = merged_config(local, reply.get("config") or {}, settings)
+    config, env = merged_config(
+        local,
+        reply.get("config") or {},
+        settings,
+        keeps_rules=name == host.active_profile(),
+    )
     config_changed = config != local
     if config_changed:
         host.write_config(home, config)

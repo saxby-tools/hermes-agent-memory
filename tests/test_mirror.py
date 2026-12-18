@@ -127,6 +127,9 @@ class FakeHost:
         self.root = root
         self._profiles = profiles
 
+    def active_profile(self) -> str:
+        return ANCHOR
+
     def profile_home(self, name: str) -> Path:
         return self.root / "profiles" / name
 
@@ -338,6 +341,9 @@ def test_mirror_makes_the_body_match_the_brain(plugin, client, host):
     assert config["providers"] == BODY_ANCHOR_CONFIG["providers"]
     assert config["plugins"]["enabled"] == ["google", "onsite"]
     assert config["plugins"]["lancedb"]["remote"]["url"] == BODY_BRAIN
+    assert config["plugins"]["lancedb"]["remote"]["mirror"] == {
+        "rules": RULES,
+    }
     assert "serve" not in config["plugins"]["lancedb"]
     assert "agent" not in config
 
@@ -346,7 +352,10 @@ def test_mirror_makes_the_body_match_the_brain(plugin, client, host):
     fable_config = host.read_config(fable)
     assert fable_config["model"] == {"provider": "claude", "default": "fable"}
     assert fable_config["agent"] == {"reasoning_effort": "high"}
-    assert fable_config["plugins"]["lancedb"]["remote"]["url"] == BODY_BRAIN
+    assert fable_config["plugins"]["lancedb"]["remote"] == {
+        "url": BODY_BRAIN,
+        "token_env": TOKEN_ENV,
+    }
     assert host.read_env_file(fable, TOKEN_ENV) == TOKEN
     assert host.read_env_file(fable, CLAUDE_ENV) == str(
         Path.home() / ".local/bin/claude"
@@ -434,6 +443,22 @@ def test_a_new_chat_starts_with_the_brains_notes(
     )
 
     assert (body_home / "SOUL.md").read_text() == "I am buster on the brain.\n"
+
+    # Hermes loaded the memory files before the provider started, so
+    # the chat is told the new text through the provider's block.
+    block = provider.system_prompt_block()
+    assert "# Notes changed on the brain just now" in block
+    assert "buster likes tea." in block
+
+    again = provider_mod.RemoteMemoryProvider()
+    again.initialize(
+        "session-next",
+        hermes_home=str(body_home),
+        platform="cli",
+        agent_context="primary",
+        agent_identity="buster",
+    )
+    assert "Notes changed on the brain" not in again.system_prompt_block()
 
 
 def test_a_brain_switched_off_leaves_the_body_as_it_was(

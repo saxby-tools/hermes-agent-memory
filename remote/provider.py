@@ -22,9 +22,9 @@ from typing import Any, Dict, List
 
 from agent.memory_provider import MemoryProvider
 
-from .body import PROMPT_BLOCK, with_body_note
+from .body import PROMPT_BLOCK, with_body_note, with_late_notes
 from .client import BrainClient, BrainRefused, BrainUnreachable
-from .mirror import pull_notes
+from .mirror import pull_notes, read_early_notes
 from .profiles import DEFAULT_PROFILE, read_secret
 from .schemas import TOOL_SCHEMAS, tool_error
 from .settings import remote_settings
@@ -97,6 +97,7 @@ class RemoteMemoryProvider(MemoryProvider):
         self._agent_workspace: str = ""
         self._user_id: str = ""
         self._message_index: int = 0
+        self._late_notes: Dict[str, str] = {}
         self._initialized: bool = False
         self._prefetch_result = ""
         self._prefetch_lock = threading.Lock()
@@ -133,11 +134,15 @@ class RemoteMemoryProvider(MemoryProvider):
         self._refresh_notes()
 
     def _refresh_notes(self) -> None:
-        """Fetch this profile's notes before Hermes builds the prompt.
+        """Fetch this profile's notes as a chat starts.
 
-        Hermes reads SOUL.md and the memory files after the provider
-        starts, so a note changed on the brain shows in this chat.
+        Hermes reads SOUL.md after the provider starts, so a new
+        soul shows in this chat. It reads the two memory files
+        before, so a change to those is kept and shown through the
+        provider's own prompt block.
         """
+        self._late_notes = {}
+
         if self._agent_context != "primary":
             return
         if not self._hermes_home:
@@ -158,6 +163,8 @@ class RemoteMemoryProvider(MemoryProvider):
 
         if changed:
             logger.info("lancedb refreshed the notes: %s", ", ".join(changed))
+
+        self._late_notes = read_early_notes(self._hermes_home, changed)
 
     def _profile(self) -> str:
         return self._agent_identity or DEFAULT_PROFILE
@@ -221,7 +228,8 @@ class RemoteMemoryProvider(MemoryProvider):
         return self._agent_context not in {"cron", "subagent", "flush"}
 
     def system_prompt_block(self) -> str:
-        return with_body_note(PROMPT_BLOCK, self._hermes_home)
+        block = with_body_note(PROMPT_BLOCK, self._hermes_home)
+        return with_late_notes(block, self._late_notes)
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
         thread = self._prefetch_thread

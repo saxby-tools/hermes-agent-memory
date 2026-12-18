@@ -2,7 +2,7 @@
 
 LanceDB-backed memory provider plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent).
 
-Embeds a workspace-scoped LanceDB table at `~/.hermes/lancedb/memories.lance` and exposes four tools to the agent: `lancedb_recall`, `lancedb_remember`, `lancedb_read`, `lancedb_forget`. Recall defaults to pure vector ANN over OpenAI embeddings, with an optional hybrid mode (vector + BM25, fused via RRF / linear / cross-encoder) per call or via config. Durable facts are extracted from sessions at pre-compress and session end. The memory store runs entirely in Hermes's Python process — no external memory service, no server (embeddings call your configured embeddings API).
+Embeds a workspace-scoped LanceDB table at `~/.hermes/lancedb/memories.lance` and exposes four tools to the agent: `lancedb_recall`, `lancedb_remember`, `lancedb_read`, `lancedb_forget`. Recall defaults to pure vector ANN over OpenAI embeddings, with an optional hybrid mode (vector + BM25, fused via RRF / linear / cross-encoder) per call or via config. Durable facts are extracted from sessions at pre-compress and session end. By default the memory store runs entirely in Hermes's Python process — no external memory service, no server (embeddings call your configured embeddings API). To run one agent on two machines, see [One brain, two bodies](#one-brain-two-bodies).
 
 > **Just want to install it?** Jump straight to **[Installation (users)](#installation-users)** — about five minutes, and you can try it in an isolated profile that won't touch your existing Hermes setup.
 
@@ -215,6 +215,68 @@ Fusion only applies to `hybrid` mode and is config-only — the agent picks the 
 Two details: `vector` projects its score column, but `hybrid` fetches unprojected and drops the `vector` column in Python (naming `_relevance_score` in `select()` errors — it pushes down to the FTS leg). And if hybrid fails (e.g. the full-text leg's index isn't ready), recall logs a warning and falls back to pure vector.
 
 ---
+
+## One brain, two bodies
+
+One agent can run on two machines and stay one agent. The machine that holds the table is the **brain**. Any other machine is a **body** in remote mode: it keeps no table and no embedder, and sends every memory call to the brain.
+
+**On the brain**, run the full plugin as usual, then start serve mode and keep it running (launchd, systemd, or a terminal):
+
+```bash
+hermes lancedb serve
+```
+
+```yaml
+plugins:
+  lancedb:
+    serve:
+      host: 127.0.0.1          # loopback only; publish it with Tailscale Serve
+      port: 11436
+      token_env: LANCEDB_BRAIN_TOKEN   # every call needs this bearer token
+      exclude: []              # profiles that are not served
+```
+
+Serve mode refuses to start without a token. Embedding and fact extraction run on the brain, for every profile it serves.
+
+**On a body**, install only the [`remote/`](remote/) folder as the profile's `lancedb` plugin (copy it to `<profile home>/plugins/lancedb`). It needs nothing but Python and Hermes. Then point it at the brain:
+
+```yaml
+memory:
+  provider: lancedb
+plugins:
+  lancedb:
+    remote:
+      url: https://brain.example.ts.net:11436
+      token_env: LANCEDB_BRAIN_TOKEN
+```
+
+The agent gets the same four tools. If the brain cannot be reached, a tool call returns an error that says so and the chat carries on.
+
+**Identity.** The brain owns each profile's `SOUL.md`, `memories/MEMORY.md`, `memories/USER.md`, skills, enabled plugins and the shared sections of `config.yaml` (`model`, `agent`, `memory`, `terminal`, `approvals`, `delegation`, `auxiliary`). A body copies them and keeps no version of its own:
+
+```bash
+hermes lancedb mirror
+```
+
+The mirror creates any profile the body lacks, as a copy of the profile that runs it. Run it on a timer; [`remote/systemd/`](remote/systemd/) has a service and a timer for a Linux body. A new chat also refreshes its own notes first, so a note changed on the brain shows in the next chat. Secrets never cross: the brain drops every config key that holds one, and never reads `.env` or chat history. Skill files over 1 MB and tool-built folders (`.venv`, `node_modules`, `.git`) are skipped. Plugin code is not copied either: a plugin enabled on the brain must be installed on the body.
+
+Settings that differ per machine are translated by rules in the body's config. A rule applies when every `when` key holds that value in the mirrored config:
+
+```yaml
+plugins:
+  lancedb:
+    remote:
+      mirror:
+        rules:
+          - when: {model.base_url: "http://127.0.0.1:8080/v1"}
+            set:
+              model.base_url: "https://brain.example.ts.net:8080/v1"
+              model.key_env: MODEL_API_KEY
+          - when: {model.provider: some-cli-provider}
+            env: {SOME_CLI_COMMAND: "~/.local/bin/some-cli"}
+```
+
+**Body note.** Each machine can keep one line about itself in `BODY.md`, in a profile's home or in the root Hermes home. Nothing copies it. It is added to the system prompt, so the agent knows which machine it is on.
 
 ## Configuration reference
 

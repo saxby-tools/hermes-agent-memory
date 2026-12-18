@@ -2,6 +2,15 @@
 # ends. A note changed on the brain also reaches a new chat at once,
 # without waiting for this timer; the timer is what brings over new
 # profiles, skills and config.
+#
+# This is a user unit, and systemd stops a user's units when their
+# last session ends. "Linger" is systemd's name for the switch that
+# keeps them running with nobody logged in. Without it the mirror
+# stops at logout. Turn it on once per machine:
+#
+#     loginctl enable-linger "$USER"
+#
+# Check it with: loginctl show-user "$USER" -p Linger
 
 [Unit]
 Description=Mirror Hermes profiles from the brain every minute (as %i)

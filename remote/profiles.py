@@ -171,11 +171,16 @@ def read_config(home: str | Path) -> Dict[str, Any]:
 
 
 def write_config(home: str | Path, config: Dict[str, Any]) -> None:
-    """Write *config* as the config.yaml of the profile at *home*."""
+    """Write *config* as the config.yaml of the profile at *home*.
+
+    Values that equal a Hermes default are kept as written. Left to
+    strip them, Hermes would hand back a config that never matches
+    the brain's, and the mirror would rewrite the file on every run.
+    """
     from hermes_cli.config import save_config
 
     with bound(home):
-        save_config(config)
+        save_config(config, strip_defaults=False)
 
 
 def read_env_file(home: str | Path, name: str) -> str:

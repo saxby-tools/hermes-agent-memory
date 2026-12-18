@@ -7,6 +7,7 @@ from typing import Any, Dict, List
 
 from agent.memory_provider import MemoryProvider
 
+from ..remote.body import PROMPT_BLOCK, with_body_note
 from .config import DEFAULTS, load_config, save_plugin_config
 from .embeddings import OpenAICompatibleEmbedder, embedder_from_config
 from .extraction import extract
@@ -105,15 +106,35 @@ class LanceDBMemoryProvider(MemoryProvider):
             self._agent_identity or "?",
         )
 
+    def adopt(
+        self,
+        base: "LanceDBMemoryProvider",
+        context: Dict[str, Any],
+    ) -> None:
+        """Serve mode: answer one remote call on *base*'s open store.
+
+        The server keeps one initialized provider per profile. Each
+        call from another body gets a fresh provider that borrows its
+        store and takes the caller's session, so two bodies never
+        share session state. Never shut an adopted provider down: the
+        store belongs to *base*.
+        """
+        self._config = base._config
+        self._hermes_home = base._hermes_home
+        self._embedder = base._embedder
+        self._reranker = base._reranker
+        self._store = base.store
+        self._session_id = str(context.get("session_id") or "")
+        self._platform = str(context.get("platform") or "")
+        self._agent_context = str(context.get("agent_context") or "primary")
+        self._agent_identity = str(context.get("agent_identity") or "")
+        self._agent_workspace = str(context.get("agent_workspace") or "")
+        self._user_id = str(context.get("user_id") or "")
+        self._message_index = int(context.get("message_index") or 0)
+        self._initialized = True
+
     def system_prompt_block(self) -> str:
-        return (
-            "# LanceDB Memory\n"
-            "Active. Recall durable workspace memory with lancedb_recall. "
-            "Use lancedb_remember when the user explicitly asks you to remember "
-            "something important. Use lancedb_read for full content/provenance. "
-            "For forgetting, preview candidates with lancedb_forget before deleting "
-            "one exact ID."
-        )
+        return with_body_note(PROMPT_BLOCK, self._resolve_hermes_home())
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
         if self._prefetch_thread and self._prefetch_thread.is_alive():
@@ -123,21 +144,29 @@ class LanceDBMemoryProvider(MemoryProvider):
             self._prefetch_result = ""
         return result
 
+    def prefetch_text(self, query: str) -> str:
+        """Recall for the next turn, formatted for the prompt.
+
+        Split out of queue_prefetch so serve mode runs the same recall
+        for a remote body that the background thread runs here.
+        """
+        rows = self.recall(
+            query,
+            mode=self._config["retrieval"].get("mode", "hybrid"),
+            kind="fact",
+            limit=min(int(self._config["retrieval"].get("top_k", 10)), 5),
+        )
+        if not rows:
+            rows = self.recall(query, mode="hybrid", kind="turn", limit=3)
+        return format_prefetch(rows)
+
     def queue_prefetch(self, query: str, *, session_id: str = "") -> None:
         if not query or not self._initialized:
             return
 
         def _run() -> None:
             try:
-                rows = self.recall(
-                    query,
-                    mode=self._config["retrieval"].get("mode", "hybrid"),
-                    kind="fact",
-                    limit=min(int(self._config["retrieval"].get("top_k", 10)), 5),
-                )
-                if not rows:
-                    rows = self.recall(query, mode="hybrid", kind="turn", limit=3)
-                formatted = format_prefetch(rows)
+                formatted = self.prefetch_text(query)
                 if formatted:
                     with self._prefetch_lock:
                         self._prefetch_result = formatted

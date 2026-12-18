@@ -12,11 +12,17 @@ from __future__ import annotations
 import os
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, List
+from typing import Any, Dict, Iterator, List
 
 DEFAULT_PROFILE = "default"
 
 HOME_VARIABLE = "HERMES_HOME"
+
+CONFIG_FILE = "config.yaml"
+
+ENV_FILE = ".env"
+
+ENV_EXPORT_PREFIX = "export "
 
 
 class UnknownProfile(LookupError):
@@ -58,6 +64,55 @@ def profile_home(name: str) -> Path:
     return home
 
 
+def profile_exists(name: str) -> bool:
+    try:
+        profile_home(name)
+    except UnknownProfile:
+        return False
+
+    return True
+
+
+def active_profile() -> str:
+    """Return the name of the profile this process runs as."""
+    from hermes_cli.profiles import get_active_profile_name
+
+    return str(get_active_profile_name() or DEFAULT_PROFILE)
+
+
+def profile_description(home: str | Path) -> str:
+    """Return the one-line description Hermes keeps for a profile."""
+    try:
+        from hermes_cli.profiles import read_profile_meta
+
+        meta = read_profile_meta(Path(home))
+    except Exception:
+        return ""
+
+    if not isinstance(meta, dict):
+        return ""
+
+    return str(meta.get("description") or "")
+
+
+def create_profile(name: str, description: str = "") -> Path:
+    """Create profile *name* as a copy of the active one.
+
+    Hermes copies the active profile's config, ``.env`` and plugins,
+    so the new profile starts with this machine's own secrets and
+    its own memory plugin. It leaves chat history behind.
+    """
+    from hermes_cli.profiles import create_profile as hermes_create
+
+    home = hermes_create(
+        name,
+        clone_config=True,
+        no_alias=True,
+        description=description or None,
+    )
+    return Path(home)
+
+
 @contextmanager
 def bound(home: str | Path) -> Iterator[None]:
     """Run a block as the profile at *home*.
@@ -95,3 +150,65 @@ def read_secret(name: str) -> str:
         value = os.environ.get(name)
 
     return value or ""
+
+
+def _plain(value: Any) -> Any:
+    """Copy a parsed config into plain dicts and lists."""
+    if isinstance(value, dict):
+        return {str(key): _plain(item) for key, item in value.items()}
+
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+
+    return value
+
+
+def read_config(home: str | Path) -> Dict[str, Any]:
+    """Return the config.yaml in *home* exactly as written."""
+    from hermes_cli.config import read_user_config_raw
+
+    return _plain(read_user_config_raw(Path(home) / CONFIG_FILE))
+
+
+def write_config(home: str | Path, config: Dict[str, Any]) -> None:
+    """Write *config* as the config.yaml of the profile at *home*."""
+    from hermes_cli.config import save_config
+
+    with bound(home):
+        save_config(config)
+
+
+def read_env_file(home: str | Path, name: str) -> str:
+    """Return *name* as the ``.env`` in *home* sets it, or ``""``.
+
+    It reads the file, not the process: this process already holds
+    its own profile's variables, and the question is what another
+    profile's file says.
+    """
+    path = Path(home) / ENV_FILE
+    if not path.is_file():
+        return ""
+
+    found = ""
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line.startswith(ENV_EXPORT_PREFIX):
+            line = line[len(ENV_EXPORT_PREFIX):]
+
+        key, separator, value = line.partition("=")
+        if not separator:
+            continue
+        if key.strip() != name:
+            continue
+
+        found = value.strip().strip("\"'")
+
+    return found
+
+
+def write_env(home: str | Path, name: str, value: str) -> None:
+    """Set *name* in the ``.env`` of the profile at *home*."""
+    from hermes_cli.config import save_env_value
+
+    with bound(home):
+        save_env_value(name, value, env_path=Path(home) / ENV_FILE)

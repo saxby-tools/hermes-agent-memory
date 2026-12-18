@@ -253,6 +253,12 @@ in `remote/systemd/`). Settings that differ per machine are
 translated by the rules in the body's own config. Secrets and chat
 history never cross.
 
+Both services run as the default profile, and one run covers every
+profile. On the brain that is the launchd agent above. On the second
+body it is `hermes-lancedb-mirror@default.timer`, enabled once. A
+skill folder that holds a `.nomirror` file stays out of the mirror;
+use it for a skill that carries its own toolchain.
+
 Check the pair after any change to `src/server.py`, `src/identity.py`
 or `remote/`:
 

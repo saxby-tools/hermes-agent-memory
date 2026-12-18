@@ -259,6 +259,19 @@ body it is `hermes-lancedb-mirror@default.timer`, enabled once. A
 skill folder that holds a `.nomirror` file stays out of the mirror;
 use it for a skill that carries its own toolchain.
 
+The timer is a systemd user unit, so it stops when its user logs
+out. "Linger" is systemd's own word for the switch that keeps a
+user's units running with nobody logged in; it is not something this
+plugin named or installs. The second body has it on. If the mirror
+goes quiet after a reboot or a logout there, check that first:
+
+```bash
+loginctl show-user "$USER" -p Linger
+```
+
+It must print `Linger=yes`. Turn it back on with
+`loginctl enable-linger "$USER"`.
+
 Check the pair after any change to `src/server.py`, `src/identity.py`
 or `remote/`:
 

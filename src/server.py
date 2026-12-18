@@ -24,11 +24,18 @@ import signal
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Dict, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 from urllib.parse import unquote, urlsplit
 
 from ..remote.client import API_PREFIX
-from ..remote.profiles import UnknownProfile, bound, profile_home
+from ..remote.profiles import (
+    UnknownProfile,
+    bound,
+    profile_description,
+    profile_home,
+    profile_names,
+)
+from .identity import identity_reply, notes_reply, read_skill_files
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +136,18 @@ OPERATIONS: Dict[str, Callable[[Any, Dict[str, Any]], Dict[str, Any]]] = {
 }
 
 
+# What a body copies to be the same agent: notes, skills and shared
+# config. Each takes the profile's home and the request body. None
+# of them opens the table.
+ProfileOperation = Callable[[Path, Dict[str, Any]], Dict[str, Any]]
+
+PROFILE_OPERATIONS: Dict[str, ProfileOperation] = {
+    "notes": notes_reply,
+    "identity": identity_reply,
+    "skill-files": read_skill_files,
+}
+
+
 # -- The brain -------------------------------------------------------
 
 
@@ -162,11 +181,13 @@ class Brain:
         self,
         *,
         homes: Callable[[str], Path] = profile_home,
+        names: Callable[[], List[str]] = profile_names,
         scope: Callable[[Path], Any] = bound,
         provider_factory: Callable[[], Any] = _new_provider,
         exclude: Tuple[str, ...] = (),
     ) -> None:
         self._homes = homes
+        self._names = names
         self._scope = scope
         self._factory = provider_factory
         self._exclude = frozenset(exclude)
@@ -247,7 +268,10 @@ class Brain:
         operation: str,
         payload: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """Run one operation on one profile's memory."""
+        """Run one operation on one profile's memory or identity."""
+        if operation in PROFILE_OPERATIONS:
+            return PROFILE_OPERATIONS[operation](self._home(profile), payload)
+
         if operation not in OPERATIONS:
             raise UnknownOperation(f"no operation named {operation!r}")
 
@@ -258,6 +282,23 @@ class Brain:
             return {"accepted": True}
 
         return self._answer(profile, home, operation, payload)
+
+    def profiles(self) -> List[Dict[str, str]]:
+        """List the profiles a body may mirror."""
+        listing: List[Dict[str, str]] = []
+
+        for name in self._names():
+            try:
+                home = self._home(name)
+            except UnknownProfile:
+                continue
+
+            listing.append({
+                "name": name,
+                "description": profile_description(home),
+            })
+
+        return listing
 
     def close(self) -> None:
         """Finish the queued work and flush every open store."""
@@ -352,6 +393,10 @@ class BrainHandler(BaseHTTPRequestHandler):
 
         if self._parts() == ["health"]:
             self._send(200, {"ok": True})
+            return
+
+        if self._parts() == ["profiles"]:
+            self._send(200, {"profiles": self.server.brain.profiles()})
             return
 
         self._send(404, {"error": "not found"})

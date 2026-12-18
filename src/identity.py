@@ -20,6 +20,7 @@ import yaml
 
 from ..remote.mirror import (
     MAX_FILE_BYTES,
+    NO_MIRROR_FILE,
     NOTE_FILES,
     SKILLS_DIR,
     SKIP_DIRS,
@@ -84,11 +85,24 @@ def read_notes(home: Path) -> Dict[str, Any]:
 # -- Skills ----------------------------------------------------------
 
 
-def _skill_files(home: Path) -> Iterator[Tuple[str, Path]]:
-    """Yield (relative name, path) for each skill file a body may copy."""
+def _skill_files(
+    home: Path,
+    unmanaged: List[str],
+) -> Iterator[Tuple[str, Path]]:
+    """Yield (relative name, path) for each skill file a body may copy.
+
+    A folder that opts out with a ``.nomirror`` file is not walked.
+    Its name is added to *unmanaged*, so a body leaves its own copy
+    of that folder alone too.
+    """
     root = home / SKILLS_DIR
 
     for folder, folders, names in os.walk(root):
+        if NO_MIRROR_FILE in names:
+            folders[:] = []
+            unmanaged.append(Path(folder).relative_to(root).as_posix())
+            continue
+
         folders[:] = sorted(
             name for name in folders if name not in SKIP_DIRS
         )
@@ -131,9 +145,10 @@ def skill_manifest(home: Path) -> Dict[str, Any]:
     """List the profile's skill files with a hash of each."""
     files: Dict[str, str] = {}
     executable: List[str] = []
+    unmanaged: List[str] = []
     skipped = 0
 
-    for relative, path in _skill_files(home):
+    for relative, path in _skill_files(home, unmanaged):
         stat = path.stat()
         if stat.st_size > MAX_FILE_BYTES:
             skipped += 1
@@ -143,7 +158,12 @@ def skill_manifest(home: Path) -> Dict[str, Any]:
         if stat.st_mode & 0o100:
             executable.append(relative)
 
-    return {"files": files, "executable": executable, "skipped": skipped}
+    return {
+        "files": files,
+        "executable": executable,
+        "unmanaged": sorted(unmanaged),
+        "skipped": skipped,
+    }
 
 
 def _skill_path(root: Path, relative: str) -> Path | None:
@@ -167,6 +187,10 @@ def _skill_path(root: Path, relative: str) -> Path | None:
         return None
     if not path.resolve().is_relative_to(root.resolve()):
         return None
+
+    for depth in range(1, len(parts)):
+        if (root.joinpath(*parts[:depth]) / NO_MIRROR_FILE).exists():
+            return None
     if path.stat().st_size > MAX_FILE_BYTES:
         return None
 

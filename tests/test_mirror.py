@@ -276,6 +276,7 @@ def test_identity_leaves_secrets_and_heavy_files_behind(
     ]
     assert reply["skills"]["executable"] == ["tool/run.sh"]
     assert reply["skills"]["skipped"] == 1
+    assert reply["skills"]["unmanaged"] == []
 
     sections = reply["config"]["sections"]
     assert sections["model"]["base_url"] == BRAIN_SAXBY
@@ -398,6 +399,36 @@ def test_a_changed_skill_and_script_mode_reach_the_body(
     copied = host.profile_home("buster") / "skills" / "notes" / "go.sh"
     assert copied.read_text() == "#!/bin/sh\necho hi\n"
     assert copied.stat().st_mode & 0o100
+
+
+def test_a_skill_that_opts_out_stays_on_its_own_machine(
+    plugin,
+    client,
+    host,
+    brain_root,
+):
+    """A ``.nomirror`` file keeps a heavy skill out of the mirror."""
+    mirror = _part(plugin, "remote.mirror")
+    heavy = _brain_home(brain_root, "buster") / "skills" / "media" / "rescue"
+    _write(heavy / ".nomirror", "")
+    _write(heavy / "SKILL.md", "# brain's rescue\n")
+    _write(heavy / "models" / "weights.txt", "brain weights\n")
+    body_copy = host.profile_home("buster") / "skills" / "media" / "rescue"
+    _write(body_copy / "SKILL.md", "# body's own rescue\n")
+
+    manifest = client.call("buster", "identity", {})["skills"]
+    asked = client.call(
+        "buster",
+        "skill-files",
+        {"paths": ["media/rescue/SKILL.md"]},
+    )
+    mirror.mirror_all(client, host, _settings())
+
+    assert manifest["unmanaged"] == ["media/rescue"]
+    assert not any(name.startswith("media/") for name in manifest["files"])
+    assert asked["files"] == {}
+    assert (body_copy / "SKILL.md").read_text() == "# body's own rescue\n"
+    assert not (body_copy / "models").exists()
 
 
 def test_a_note_changed_on_the_brain_reaches_the_body(
